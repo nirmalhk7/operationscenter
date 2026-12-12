@@ -28,7 +28,7 @@ spec:
       locust_lib_configmap: homepage-locust-lib
     image:
       repository: locustio/locust
-      tag: 2.47.0
+      tag: 2.48.0
       pullPolicy: IfNotPresent
     extraLabels:
       milano.app: *app
