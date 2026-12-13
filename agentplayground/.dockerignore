@@ -1,0 +1,9 @@
+**
+!Dockerfile
+!agents/
+!agents/john-doe/
+!agents/john-doe/agent.py
+!agents/john-doe/agent_worker.py
+!agents/john-doe/browser.py
+!agents/john-doe/slack_agent.py
+!agents/john-doe/requirements.txt

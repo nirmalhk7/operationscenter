@@ -1,0 +1,18 @@
+name: agentplayground
+services:
+  john-doe:
+    build: .
+    image: "agentplayground/john-doe:${AGENTPLAYGROUND_IMAGE_TAG:-local}"
+    init: true
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=256m
+    security_opt:
+      - no-new-privileges:true
+      - "seccomp:${AGENTPLAYGROUND_SECCOMP:-./playwright-seccomp.json}"
+    env_file:
+      - path: "${AGENTPLAYGROUND_STATE:-./state}/john-doe/slack.env"
+        required: false
+    volumes:
+      - "${AGENTPLAYGROUND_STATE:-./state}/john-doe/codex:/home/agent/.codex"
