@@ -63,7 +63,7 @@ rss_reader_mcp_version: "1.0.8"
 x_mcp_server_version: "1.1.0"
 
 # renovate: datasource=npm depName=reddit-mcp-server
-reddit_mcp_server_version: "1.4.8"
+reddit_mcp_server_version: "2.0.4"
 
 # renovate: datasource=npm depName=@modelcontextprotocol/server-filesystem
 server_filesystem_version: "2026.1.14"
