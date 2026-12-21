@@ -6,7 +6,7 @@ import { Bar, CandidateScore, ContractError, PerformanceMetrics, StrategyManifes
 export const ETF_UNIVERSE = ["VTI", "QQQ", "IWM", "VEA", "VWO", "VNQ", "GLD", "DBC", "IEF", "TLT", "XLK", "XLF", "XLV", "XLE", "XLI", "BIL"] as const;
 export const STRATEGY_VERSION = "mountainvalue-v3.0.0-20d-rotation";
 export const MAX_HOLDING_SESSIONS = 20;
-const MAX_SIGNAL_LOOKBACK_SESSIONS = 20;
+export const MAX_SIGNAL_LOOKBACK_SESSIONS = 20;
 
 export interface EtfResearchResult {
   as_of: string;
