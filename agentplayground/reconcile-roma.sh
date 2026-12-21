@@ -59,7 +59,16 @@ if [[ -f "$gitops/applied" ]]; then
 fi
 
 compose=(docker compose --project-name agentplayground --project-directory "$release")
-if [[ "$applied_tree" != "$tree" ]]; then
+images_available() {
+    local images
+    local -a names
+    images=$("${compose[@]}" config --images) || return 1
+    [[ -n "$images" ]] || return 1
+    mapfile -t names <<< "$images"
+    docker image inspect "${names[@]}" >/dev/null 2>&1
+}
+
+if [[ "$applied_tree" != "$tree" ]] || ! images_available; then
     "${compose[@]}" config --quiet
     "${compose[@]}" build
 fi

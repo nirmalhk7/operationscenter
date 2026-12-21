@@ -28,19 +28,38 @@ class ReconcileTests(unittest.TestCase):
         (state / "slack.env").write_text("local-only fixture\n")
         (state / "codex/auth.json").write_text("{}")
         self.calls = self.root / "calls"
+        self.images = self.root / "images"
+        self.images.mkdir()
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
         self.command(bin_dir / "docker", """#!/bin/sh
 set -eu
 log=$COMMAND_LOG
+if [ "$1 $2" = "image inspect" ]; then
+    shift 2
+    for image in "$@"; do
+        test -f "$IMAGE_DIR/${image##*:}" || exit 1
+    done
+    exit 0
+fi
 while [ "$1" != "--project-directory" ]; do shift; done
 shift
 release=$1
 shift
-printf '%s %s\n' "$1" "$(cat "$release/compose.yaml")" >> "$log"
 test "$AGENTPLAYGROUND_STATE" = "$EXPECTED_STATE"
 test "$AGENTPLAYGROUND_IMAGE_TAG" = "$(basename "$release")"
-if [ "$1" = "build" ] && [ "${FAIL_BUILD:-}" = yes ]; then exit 1; fi
+if [ "$1 ${2:-}" = "config --images" ]; then
+    printf 'agentplayground/john-doe:%s\n' "$AGENTPLAYGROUND_IMAGE_TAG"
+    exit 0
+fi
+printf '%s %s\n' "$1" "$(cat "$release/compose.yaml")" >> "$log"
+case "$1" in
+    build)
+        if [ "${FAIL_BUILD:-}" = yes ]; then exit 1; fi
+        touch "$IMAGE_DIR/$AGENTPLAYGROUND_IMAGE_TAG"
+        ;;
+    up) test -f "$IMAGE_DIR/$AGENTPLAYGROUND_IMAGE_TAG" ;;
+esac
 """)
         if shutil.which("flock") is None:
             self.command(bin_dir / "flock", """#!/usr/bin/env python3
@@ -49,7 +68,8 @@ fcntl.flock(int(sys.argv[-1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
 """)
         self.env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}",
                         AGENTPLAYGROUND_ROOT=str(self.live), AGENTPLAYGROUND_REPO=self.source.as_uri(),
-                        COMMAND_LOG=str(self.calls), EXPECTED_STATE=str(self.live / "state"))
+                        COMMAND_LOG=str(self.calls), EXPECTED_STATE=str(self.live / "state"),
+                        IMAGE_DIR=str(self.images))
 
     def command(self, path, content):
         path.write_text(content)
@@ -101,3 +121,19 @@ fcntl.flock(int(sys.argv[-1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.calls.read_text().count("build candidate"), 2)
         self.assertEqual(self.calls.read_text().count("up candidate"), 1)
+
+    def test_missing_applied_image_is_rebuilt(self):
+        result = self.run_reconcile()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        applied = self.live / ".gitops/applied"
+        image_tag, _ = applied.read_text().split()
+        image = self.images / image_tag
+        image.unlink()
+
+        result = self.run_reconcile()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(image.is_file())
+        self.assertEqual(self.calls.read_text().splitlines(), [
+            "config first deployment", "build first deployment", "up first deployment",
+            "config first deployment", "build first deployment", "up first deployment",
+        ])

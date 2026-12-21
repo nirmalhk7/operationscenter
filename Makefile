@@ -15,22 +15,34 @@ init: setup
 
 # --- Sealed Secrets ---
 encrypt:
-	@if [ -z "$(FILE)" ]; then \
+	@set -e; \
+	if [ -z "$(FILE)" ]; then \
 		echo "Usage: make encrypt FILE=path/to/your/file.px.yaml"; \
 	else \
-		DIR=$$(dirname $(FILE)); \
-		BASE=$$(basename $(FILE) .px.yaml); \
-		kubeseal --format=yaml --cert=pub-sealed-secrets.pem < $(FILE) | grep -v 'creationTimestamp: null' > $$DIR/$$BASE.yaml; \
+		output="$(FILE)"; \
+		output="$${output%.px.yaml}.yaml"; \
+		staged=$$(mktemp "$$output.XXXXXXXX"); \
+		trap 'rm -f -- "$$staged"' EXIT; \
+		bash -o pipefail -c 'kubeseal --format=yaml --cert=pub-sealed-secrets.pem < "$$1" | sed "/creationTimestamp: null/d"' encrypt "$(FILE)" > "$$staged"; \
+		test -s "$$staged"; \
+		mv -f -- "$$staged" "$$output"; \
 	fi
 
+define fetch_sealing_certificate
+set -e; \
+staged=$$(mktemp pub-sealed-secrets.pem.XXXXXXXX); \
+trap 'rm -f -- "$$staged"' EXIT; \
+kubeseal --fetch-cert $(1) > "$$staged"; \
+test -s "$$staged"; \
+mv -f -- "$$staged" pub-sealed-secrets.pem
+endef
+
 encrypt_all:
-	@echo "Reencrypting all .px.yaml files in clusters directory..."
-	kubeseal --fetch-cert > pub-sealed-secrets.pem
-	@find clusters -type f -name "*.px.yaml" -exec echo "Processing {}" \; -exec $(MAKE) encrypt FILE={} \;
-	@echo "Reencryption complete."
+	@$(call fetch_sealing_certificate)
+	@find clusters -type f -name "*.px.yaml" -exec sh -c 'status=0; for input do "$(MAKE)" encrypt FILE="$$input" || status=1; done; exit "$$status"' encrypt {} +
 
 encrypt_newkey:
-	kubeseal --fetch-cert --controller-name=sealed-secrets-controller --controller-namespace=flux-system > pub-sealed-secrets.pem
+	@$(call fetch_sealing_certificate,--controller-name=sealed-secrets-controller --controller-namespace=flux-system)
 
 authelia-add-user:
 	@/usr/bin/python3 scripts/authelia_add_user.py
