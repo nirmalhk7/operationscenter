@@ -1,5 +1,6 @@
 import { Bar, CandidateValidation, ContractError, PerformanceMetrics, TargetAllocation, ValidationFold } from "./contracts.js";
-import { ETF_UNIVERSE, MAX_HOLDING_SESSIONS, STRATEGY_VERSION } from "./research.js";
+import { indexBarHistory } from "./bar-history.js";
+import { ETF_UNIVERSE, MAX_HOLDING_SESSIONS, MAX_SIGNAL_LOOKBACK_SESSIONS, STRATEGY_VERSION } from "./research.js";
 
 const TRAINING_SESSIONS = 504;
 const PURGE_SESSIONS = MAX_HOLDING_SESSIONS;
@@ -32,7 +33,8 @@ export function runShortHorizonValidation(input: { bars_by_symbol: Record<string
   if (dates.length < TRAINING_SESSIONS + PURGE_SESSIONS + EMBARGO_SESSIONS + OOS_SESSIONS + 2) {
     throw new ContractError("Short-horizon validation requires at least 594 aligned SPY sessions");
   }
-  const candidates = SHORT_HORIZON_CANDIDATES.map((candidate) => validateCandidate(candidate, bars, dates));
+  const history = indexBarHistory(bars, MAX_SIGNAL_LOOKBACK_SESSIONS + 1);
+  const candidates = SHORT_HORIZON_CANDIDATES.map((candidate) => validateCandidate(candidate, history, dates));
   return {
     id: `validation:${SHORT_HORIZON_VALIDATION_VERSION}:${STRATEGY_VERSION}:${input.as_of}:${input.data_checksum.slice(0, 12)}`,
     created_at: new Date().toISOString(),
@@ -42,11 +44,11 @@ export function runShortHorizonValidation(input: { bars_by_symbol: Record<string
   };
 }
 
-function validateCandidate(candidate: Candidate, bars: Record<string, Bar[]>, dates: string[]): CandidateValidation {
+function validateCandidate(candidate: Candidate, history: ReturnType<typeof indexBarHistory>, dates: string[]): CandidateValidation {
   const folds: ValidationFold[] = [];
   const all: SimulationResult[] = [];
   for (let oosStart = TRAINING_SESSIONS + PURGE_SESSIONS + EMBARGO_SESSIONS; oosStart + OOS_SESSIONS + 2 < dates.length; oosStart += OOS_SESSIONS) {
-    const simulation = simulate(candidate, bars, dates, oosStart, oosStart + OOS_SESSIONS, BASE_ONE_WAY_COST_BPS);
+    const simulation = simulate(candidate, history, dates, oosStart, oosStart + OOS_SESSIONS, BASE_ONE_WAY_COST_BPS);
     const metrics = metricsFor(simulation.returns, simulation.turnover, simulation.exposures);
     const primary = metricsFor(simulation.primary, 0, Array(simulation.primary.length).fill(0.9));
     const matched = metricsFor(simulation.matched, 0, simulation.exposures);
@@ -67,7 +69,7 @@ function validateCandidate(candidate: Candidate, bars: Record<string, Bar[]>, da
   const metrics = metricsFor(aggregate.returns, aggregate.turnover, aggregate.exposures);
   const primary = metricsFor(aggregate.primary, 0, Array(aggregate.primary.length).fill(0.9));
   const matched = metricsFor(aggregate.matched, 0, aggregate.exposures);
-  const stress = combine(folds.map((_, index) => simulate(candidate, bars, dates, TRAINING_SESSIONS + PURGE_SESSIONS + EMBARGO_SESSIONS + index * OOS_SESSIONS, TRAINING_SESSIONS + PURGE_SESSIONS + EMBARGO_SESSIONS + (index + 1) * OOS_SESSIONS, STRESS_ONE_WAY_COST_BPS)));
+  const stress = combine(folds.map((_, index) => simulate(candidate, history, dates, TRAINING_SESSIONS + PURGE_SESSIONS + EMBARGO_SESSIONS + index * OOS_SESSIONS, TRAINING_SESSIONS + PURGE_SESSIONS + EMBARGO_SESSIONS + (index + 1) * OOS_SESSIONS, STRESS_ONE_WAY_COST_BPS)));
   const stressMetrics = metricsFor(stress.returns, stress.turnover, stress.exposures);
   const positiveActiveFolds = folds.filter((fold) => fold.active_return > 0).length;
   const reasons = [
@@ -119,15 +121,14 @@ export function candidateTargets(candidate: Candidate, asOf: string, bars: Recor
   return targets;
 }
 
-function simulate(candidate: Candidate, bars: Record<string, Bar[]>, dates: string[], start: number, end: number, oneWayCostBps: number): SimulationResult {
-  const bySymbol = Object.fromEntries(Object.entries(bars).map(([symbol, rows]) => [symbol, new Map(rows.map((bar) => [day(bar.t), bar]))]));
+function simulate(candidate: Candidate, { byDate, recentBars }: ReturnType<typeof indexBarHistory>, dates: string[], start: number, end: number, oneWayCostBps: number): SimulationResult {
   const returns: number[] = [], primary: number[] = [], matched: number[] = [], exposures: number[] = [];
   let previous: Weights = new Map();
   let turnover = 0;
   let equity = 1;
   let highWater = 1;
   for (let index = start; index < end; index += 1) {
-    const signalBars = Object.fromEntries(Object.entries(bars).map(([symbol, rows]) => [symbol, rows.filter((bar) => day(bar.t) <= dates[index])]));
+    const signalBars = recentBars(dates[index]);
     const targets = candidateTargets(candidate, dates[index], signalBars);
     const weights = applyDrawdownThrottle(new Map(targets.map((target) => [target.symbol, target.target_weight])), equity / highWater - 1);
     const traded = totalTurnover(previous, weights);
@@ -135,9 +136,9 @@ function simulate(candidate: Candidate, bars: Record<string, Bar[]>, dates: stri
     const exitDate = dates[index + 2];
     const riskExposure = [...weights.entries()].filter(([symbol]) => symbol !== "BIL").reduce((sum, [, weight]) => sum + weight, 0);
     let gross = 0;
-    for (const [symbol, weight] of weights) gross += weight * openToOpen(bySymbol[symbol], executionDate, exitDate);
-    const spyReturn = openToOpen(bySymbol.SPY, executionDate, exitDate);
-    const billReturn = openToOpen(bySymbol.BIL, executionDate, exitDate);
+    for (const [symbol, weight] of weights) gross += weight * openToOpen(byDate[symbol], executionDate, exitDate);
+    const spyReturn = openToOpen(byDate.SPY, executionDate, exitDate);
+    const billReturn = openToOpen(byDate.BIL, executionDate, exitDate);
     const netReturn = gross - traded * oneWayCostBps / 10_000;
     returns.push(netReturn);
     primary.push(0.9 * spyReturn + 0.1 * billReturn);

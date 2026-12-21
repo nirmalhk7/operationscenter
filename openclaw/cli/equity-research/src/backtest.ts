@@ -1,5 +1,6 @@
 import { BacktestResult, Bar, PerformanceMetrics } from "./contracts.js";
-import { approvalFromBacktest, buildEtfResearch } from "./research.js";
+import { indexBarHistory } from "./bar-history.js";
+import { approvalFromBacktest, buildEtfResearch, MAX_SIGNAL_LOOKBACK_SESSIONS } from "./research.js";
 
 const TRADING_DAYS_PER_YEAR = 252;
 const DEFAULT_COST_BPS = 10;
@@ -14,7 +15,8 @@ export function runDualMomentumBacktest(input: {
   const ordered = Object.fromEntries(Object.entries(input.bars_by_symbol).map(([symbol, bars]) => [symbol, [...bars].sort((a, b) => a.t.localeCompare(b.t))]));
   const spy = ordered.SPY ?? [];
   const dates = spy.map((bar) => bar.t.slice(0, 10));
-  const byDate = Object.fromEntries(Object.entries(ordered).map(([symbol, bars]) => [symbol, new Map(bars.map((bar) => [bar.t.slice(0, 10), bar]))]));
+  const signalWindow = MAX_SIGNAL_LOOKBACK_SESSIONS + 1;
+  const { byDate, recentBars } = indexBarHistory(ordered, signalWindow);
   const totalCost = ((input.transaction_cost_bps ?? DEFAULT_COST_BPS) + (input.slippage_bps ?? DEFAULT_COST_BPS)) / 10_000;
   let equity = 1;
   let benchmarkEquity = 1;
@@ -30,8 +32,8 @@ export function runDualMomentumBacktest(input: {
   for (let index = 20; index < dates.length - 1; index += 1) {
     const date = dates[index];
     const nextDate = dates[index + 1];
-    const slice = Object.fromEntries(Object.entries(ordered).map(([symbol, bars]) => [symbol, bars.filter((bar) => bar.t.slice(0, 10) <= date)]));
-    if (Object.values(slice).some((bars) => bars.length < 21)) {
+    const slice = recentBars(date);
+    if (Object.values(slice).some((bars) => bars.length < signalWindow)) {
       continue;
     }
     const targets = buildEtfResearch({ as_of: date, bars_by_symbol: slice }).targets;
