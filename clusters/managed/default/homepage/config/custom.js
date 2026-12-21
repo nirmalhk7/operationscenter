@@ -356,12 +356,18 @@
       link.target = "_blank";
       link.rel = "noopener noreferrer";
 
-      const image = document.createElement("img");
-      image.src = src;
-      image.alt = alt;
-      image.loading = "lazy";
+      const fallback = document.createElement("span");
+      fallback.textContent = alt;
+      link.appendChild(fallback);
 
-      link.appendChild(image);
+      const image = document.createElement("img");
+      image.alt = alt;
+      image.addEventListener("load", () => fallback.replaceWith(image), { once: true });
+      image.addEventListener("error", () => {
+        fallback.textContent = `${alt} · Unavailable`;
+      }, { once: true });
+      image.src = src;
+
       container.appendChild(link);
     });
 
